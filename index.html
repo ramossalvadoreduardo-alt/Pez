@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pez con burbuja y boca</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    canvas { border: 1px solid #ccc; border-radius: 12px; display:block; }
+    .row { display:flex; gap:12px; align-items:center; margin-bottom:12px; flex-wrap:wrap; }
+    button { padding: 8px 12px; cursor:pointer; }
+    small { color:#666; }
+  </style>
+</head>
+<body>
+
+  <h2>Para mi Dulcesito</h2>
+
+  <div class="row">
+    <button id="toggle">Pausar fondo</button>
+    <label>
+      <input id="voz" type="checkbox" checked />
+      Decir frase (voz)
+    </label>
+    <small>Tip: presiona <b>M</b> para modo ajuste de boca, y flechas para moverla.</small>
+  </div>
+
+  <canvas id="cv" width="900" height="500"></canvas>
+
+  <script>
+    const canvas = document.getElementById("cv");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const btnToggle = document.getElementById("toggle");
+    const chkVoz = document.getElementById("voz");
+
+    const frases = [
+      "Amorcito esta horrible jajaja",
+      "Mi amorrrr te amo mucho",
+      "Mi vida hermosa porque picas al pez",
+      "Te amo preciosa hermosa",
+      "Gluu gluu mi amor jajaja"
+    ];
+
+    // ===== Imagen (tu pez azul) =====
+    const img = new Image();
+    img.src = "pez.png"; // pon tu pez azul aquí (png recomendado)
+
+    // ===== Pez quieto =====
+    const pez = { x: 260, y: 110, w: 420, h: 300 };
+
+    // ===== Boca (ajustada para pez telescopio azul) =====
+    // Si queda tantito corrida: usa modo ajuste (tecla M + flechas)
+    const boca = {
+      speaking: false,
+      ox: 0.78,  // posición X dentro del pez (0..1)
+      oy: 0.54,  // posición Y dentro del pez (0..1)
+      baseW: 30,
+      baseH: 12
+    };
+
+    // ===== Burbuja de pensamiento =====
+    const bubble = {
+      active: false,
+      text: "",
+      start: 0,
+      duration: 2200, // ms
+      // posición relativa (arriba del pez)
+      rx: 0.55,
+      ry: -0.10
+    };
+
+    // ===== Fondo mar + burbujas =====
+    const bubbles = [];
+    function initBubbles(n = 18) {
+      bubbles.length = 0;
+      for (let i = 0; i < n; i++) {
+        bubbles.push({
+          x: Math.random() * canvas.width,
+          y: Math.random() * canvas.height,
+          r: 4 + Math.random() * 10,
+          vy: 15 + Math.random() * 35,
+          wobble: 20 + Math.random() * 40,
+          phase: Math.random() * Math.PI * 2
+        });
+      }
+    }
+    initBubbles();
+
+    // ===== Hit-test alpha (para que el click sea “sobre el pez”) =====
+    const hitCanvas = document.createElement("canvas");
+    const hitCtx = hitCanvas.getContext("2d", { willReadFrequently: true });
+    hitCanvas.width = canvas.width;
+    hitCanvas.height = canvas.height;
+
+    let running = true;
+    let lastT = 0;
+
+    // ===== Modo ajuste de boca =====
+    let ajustarBoca = false;
+    function logBoca() {
+      console.log("boca.ox =", boca.ox.toFixed(3), "boca.oy =", boca.oy.toFixed(3));
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key.toLowerCase() === "m") {
+        ajustarBoca = !ajustarBoca;
+        console.log(ajustarBoca ? "✅ Modo ajuste boca ON" : "❎ Modo ajuste boca OFF");
+        logBoca();
+      }
+
+      if (!ajustarBoca) return;
+
+      const step = e.shiftKey ? 0.02 : 0.005;
+      if (e.key === "ArrowLeft")  boca.ox = Math.max(0, boca.ox - step);
+      if (e.key === "ArrowRight") boca.ox = Math.min(1, boca.ox + step);
+      if (e.key === "ArrowUp")    boca.oy = Math.max(0, boca.oy - step);
+      if (e.key === "ArrowDown")  boca.oy = Math.min(1, boca.oy + step);
+
+      if (["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)) {
+        e.preventDefault();
+        logBoca();
+      }
+    });
+
+    function fraseRandom() {
+      return frases[Math.floor(Math.random() * frases.length)];
+    }
+
+    function mostrarBurbuja(texto, t) {
+      bubble.text = texto;
+      bubble.start = t;
+      bubble.active = true;
+    }
+
+    function decir(texto) {
+      boca.speaking = true;
+
+      // si no hay voz, igual animamos boca un ratito
+      if (!chkVoz.checked || !("speechSynthesis" in window)) {
+        setTimeout(() => boca.speaking = false, 900);
+        return;
+      }
+
+      // “despierta” voces en algunos navegadores
+      speechSynthesis.getVoices();
+
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(texto);
+      u.lang = "es-MX";
+      u.onend = () => boca.speaking = false;
+      u.onerror = () => boca.speaking = false;
+      speechSynthesis.speak(u);
+    }
+
+    function update(dt) {
+      // Solo fondo (burbujas), el pez queda quieto
+      for (const b of bubbles) {
+        b.y -= b.vy * dt;
+        b.phase += dt * 1.2;
+        b.x += Math.sin(b.phase) * dt * (b.wobble / 4);
+
+        if (b.y + b.r < 0) {
+          b.y = canvas.height + b.r + Math.random() * 120;
+          b.x = Math.random() * canvas.width;
+        }
+      }
+    }
+
+    function drawSea(t) {
+      const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      g.addColorStop(0, "#7dd3fc");
+      g.addColorStop(0.55, "#38bdf8");
+      g.addColorStop(1, "#0ea5e9");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // olitas
+      ctx.globalAlpha = 0.18;
+      ctx.lineWidth = 2;
+      for (let k = 0; k < 5; k++) {
+        const y0 = 80 + k * 70;
+        const amp = 8 + k * 2;
+        const freq = 0.012 + k * 0.002;
+        const speed = 0.0012 + k * 0.0004;
+
+        ctx.beginPath();
+        for (let x = 0; x <= canvas.width; x += 8) {
+          const y = y0 + Math.sin(x * freq + t * speed) * amp;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // burbujas
+      ctx.globalAlpha = 0.35;
+      ctx.strokeStyle = "#ffffff";
+      for (const b of bubbles) {
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawMouth(t) {
+      if (!boca.speaking) return;
+
+      const mx = pez.x + pez.w * boca.ox;
+      const my = pez.y + pez.h * boca.oy;
+
+      // abrir/cerrar (t está en ms)
+      const open = (Math.sin(t * 0.03) + 1) / 2;
+
+      const w = (pez.w / 420) * boca.baseW;
+      const h = (pez.h / 300) * boca.baseH * (0.25 + open * 1.2);
+
+      ctx.save();
+      ctx.translate(mx, my);
+
+      // boca oscura
+      ctx.beginPath();
+      ctx.ellipse(0, 0, w, h, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#0b1220";
+      ctx.fill();
+
+      // brillito
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.ellipse(-w * 0.25, -h * 0.15, w * 0.25, h * 0.25, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#fff";
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.restore();
+
+      // si estás ajustando, dibujamos una cruz para ubicar
+      if (ajustarBoca) {
+        ctx.save();
+        ctx.strokeStyle = "#ff00ff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(mx - 10, my); ctx.lineTo(mx + 10, my);
+        ctx.moveTo(mx, my - 10); ctx.lineTo(mx, my + 10);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Burbuja de pensamiento tipo “nube”
+    function drawThoughtBubble(t) {
+      if (!bubble.active) return;
+
+      const elapsed = t - bubble.start;
+      const p = elapsed / bubble.duration;
+      if (p >= 1) { bubble.active = false; return; }
+
+      // fade in/out
+      let alpha = 1;
+      if (p < 0.15) alpha = p / 0.15;
+      else if (p > 0.85) alpha = (1 - p) / 0.15;
+
+      const bx = pez.x + pez.w * bubble.rx;
+      const by = pez.y + pez.h * bubble.ry;
+
+      // tamaño según texto
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      ctx.font = "18px Arial";
+      const padX = 18, padY = 14;
+      const textW = Math.min(ctx.measureText(bubble.text).width, 380);
+      const w = Math.max(160, Math.min(420, textW + padX * 2));
+      const h = 64;
+
+      // nube: varios círculos + rect redondeado
+      const x = bx - w / 2;
+      const y = Math.max(20, by);
+
+      // cuerpo principal
+      roundRect(ctx, x, y, w, h, 22);
+      ctx.fillStyle = "rgba(255,255,255,0.95)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(0,0,0,0.12)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // “bolitas” de pensamiento hacia el pez
+      const tx = pez.x + pez.w * 0.70;
+      const ty = pez.y + pez.h * 0.50;
+      drawDot(tx, ty, 8);
+      drawDot(tx - 18, ty - 18, 12);
+      drawDot(tx - 34, ty - 34, 16);
+
+      // texto
+      ctx.fillStyle = "#0b1220";
+      wrapText(ctx, bubble.text, x + padX, y + 26, w - padX * 2, 22);
+
+      ctx.restore();
+    }
+
+    function drawDot(x, y, r) {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255,255,255,0.95)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(0,0,0,0.10)";
+      ctx.stroke();
+    }
+
+    function roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+      // wrapper simple
+      const words = text.split(" ");
+      let line = "";
+      let yy = y;
+
+      for (let n = 0; n < words.length; n++) {
+        const testLine = line + words[n] + " ";
+        const metrics = ctx.measureText(testLine);
+        if (metrics.width > maxWidth && n > 0) {
+          ctx.fillText(line.trim(), x, yy);
+          line = words[n] + " ";
+          yy += lineHeight;
+          if (yy > y + 44) break; // evita demasiadas líneas
+        } else {
+          line = testLine;
+        }
+      }
+      ctx.fillText(line.trim(), x, yy);
+    }
+
+    function draw(t) {
+      drawSea(t);
+
+      // pez
+      ctx.drawImage(img, pez.x, pez.y, pez.w, pez.h);
+
+      // boca
+      drawMouth(t);
+
+      // burbuja
+      drawThoughtBubble(t);
+
+      // hit-canvas para alpha click
+      hitCtx.clearRect(0, 0, hitCanvas.width, hitCanvas.height);
+      hitCtx.drawImage(img, pez.x, pez.y, pez.w, pez.h);
+
+      // texto guía
+      ctx.fillStyle = "#083344";
+      ctx.font = "16px Arial";
+      ctx.fillText("Haz click en el pez", 16, 28);
+    }
+
+    function clickEnPez(mx, my) {
+      // Primero rectángulo
+      const inRect = (mx >= pez.x && mx <= pez.x + pez.w && my >= pez.y && my <= pez.y + pez.h);
+      if (!inRect) return false;
+
+      // Luego alpha (si falla por alguna razón, regresamos true por rect)
+      try {
+        const a = hitCtx.getImageData(mx, my, 1, 1).data[3];
+        return a > 10;
+      } catch {
+        return true;
+      }
+    }
+
+    canvas.addEventListener("click", (e) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = Math.floor((e.clientX - r.left) * (canvas.width / r.width));
+      const my = Math.floor((e.clientY - r.top) * (canvas.height / r.height));
+
+      if (clickEnPez(mx, my)) {
+        const f = fraseRandom();
+        mostrarBurbuja(f, performance.now());
+        decir(f);
+      } else {
+        mostrarBurbuja("Mi amor dale al pez jajaja", performance.now());
+      }
+    });
+
+    btnToggle.addEventListener("click", () => {
+      running = !running;
+      btnToggle.textContent = running ? "Pausar fondo" : "Reanudar fondo";
+    });
+
+    function loop(t) {
+      const seconds = (t - lastT) / 1000;
+      lastT = t || 0;
+
+      if (running) update(seconds || 0);
+      draw(t);
+
+      requestAnimationFrame(loop);
+    }
+
+    img.onload = () => requestAnimationFrame(loop);
+    img.onerror = () => alert("No se pudo cargar pez.png. Revisa que esté en la misma carpeta.");
+  </script>
+</body>
+</html>
+10:35 p. m. 07/01/2026
